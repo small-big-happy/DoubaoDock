@@ -36,6 +36,7 @@ public final class PanelTest {
         Desktop saved=new Desktop(h);
         boolean normal=java.util.Arrays.asList(args).contains("normal");
         if(normal){u.ShowWindow(h,9);Thread.sleep(350);}
+        if(mock && !normal){u.ShowWindow(h,7);Thread.sleep(350);}
         initial=new Desktop(h);
         System.out.println("before "+initial.placement.rcNormalPosition+" show="+initial.placement.showCmd);
         try {
@@ -52,7 +53,7 @@ public final class PanelTest {
             edt(()->frame.setSize(495,570));
             verifyAttached();
             edt(()->panel.setVisible(false));
-            if(normal){
+            if((initial.style&(MIN|VISIBLE))==VISIBLE){
                 Thread.sleep(400);
                 check(u.GetParent(h)==null && (u.GetWindowLong(h,STYLE)&MIN)!=0,"not minimized on hide");
                 System.out.println("PASS minimized on hide");
