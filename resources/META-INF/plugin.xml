@@ -1,0 +1,19 @@
+<idea-plugin>
+  <id>local.doubao.desktop.dock</id>
+  <name>豆包侧栏</name>
+  <version>1.1.0</version>
+  <vendor>Local</vendor>
+  <description>将 Windows 上的豆包桌面客户端嵌入 PyCharm 右侧工具窗口，可随时还原为独立窗口。非官方个人插件。</description>
+  <idea-version since-build="241" until-build="241.*"/>
+  <depends>com.intellij.modules.platform</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow id="豆包" anchor="right" icon="/icons/dock.svg" factoryClass="dock.DockFactory" canCloseContents="false"/>
+  </extensions>
+
+  <actions>
+    <action id="DoubaoDock.Toggle" class="dock.ToggleDock" text="打开或收起豆包">
+      <keyboard-shortcut keymap="$default" first-keystroke="alt D"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>

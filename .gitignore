@@ -1,0 +1,13 @@
+/out/
+/dist/
+/backup/
+/.idea/
+*.iml
+*.log
+*.class
+*.jar
+*.zip
+/theme-settings/*
+!/theme-settings/DoubaoBlack.icls
+/tests/Probe.java
+/tests/Smoke.java
