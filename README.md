@@ -6,10 +6,14 @@
 
 适用环境为 Windows x64、PyCharm Professional 2024.1.4（PY-241.18034.82）和已安装的豆包桌面端。
 
-1. 从 [Releases](https://github.com/small-big-happy/DoubaoDock/releases) 下载 `DoubaoDock-1.1.1.zip`，无需解压。
+1. 从 [Releases](https://github.com/small-big-happy/DoubaoDock/releases) 下载 `DoubaoDock-1.2.0.zip`，无需解压。
 2. 在 Settings → Plugins → 齿轮 → Install Plugin from Disk 选择 ZIP，然后正常重启 PyCharm。
 3. 打开项目，在编辑器按 **Alt+D**，或选择 View → Tool Windows → 豆包。插件会尝试查找或启动桌面客户端。使用自定义安装位置时先手动打开豆包。
-4. 拖动侧栏边缘调整宽度。标题栏提供“重新连接豆包”和“独立窗口”。手动切到桌面后，点击“连接豆包”回到侧栏。
+4. 按住豆包客户端顶部的空白处拖动，窗口脱离后继续拖到桌面目标位置，松手放下。点击侧栏中的“连接豆包”可重新嵌入。
+
+## 1.2.0
+
+拖动豆包自身的标题栏即可切换为独立窗口。拖动 PyCharm 的工具窗口标题会操作 IDE 面板，拖动分隔线仍然调整侧栏宽度。个别客户端版本可能不响应标题栏拖动，原有的“独立窗口”按钮仍然可用。
 
 ## 1.1.1
 
@@ -35,6 +39,8 @@
 ```powershell
 ./build.ps1
 ./test.ps1 -Normal
+# 可选。会短暂移动鼠标，在模拟窗口中验证拖出行为
+./test.ps1 -Drag
 ```
 
 产物在 dist。默认测试使用独立进程创建的模拟窗口，覆盖嵌入、尺寸同步、收起、独立窗口、重连、进程意外退出及恢复。要测试真实窗口，请先在 IDE 中解除嵌入并打开桌面客户端，再执行 ./test.ps1 -Live。真实窗口会短暂移动，测试不会发送聊天消息。

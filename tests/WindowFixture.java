@@ -15,6 +15,11 @@ public final class WindowFixture {
     static volatile HWND handle;
     static final WindowProc callback=(h,msg,w,l)->{
         if(msg==2) u.PostQuitMessage(0);
+        if(msg==0x84){
+            RECT rect=bounds(h);
+            int y=(short)(l.longValue()>>16)-rect.top;
+            if(y>=0 && y<50) return new LRESULT(2);
+        }
         return u.DefWindowProc(h,msg,w,l);
     };
     public static void main(String[] args){

@@ -12,5 +12,5 @@ $sources=(Get-ChildItem src\dock\*.java).FullName
 if ($LASTEXITCODE){throw "Compile failed"}
 & jar --create --file "$lib\DoubaoDock.jar" -C $classes . -C resources .
 if ($LASTEXITCODE){throw "Jar failed"}
-Compress-Archive -Path out\package\DoubaoDock -DestinationPath dist\DoubaoDock-1.1.1.zip -Force
-Get-FileHash dist\DoubaoDock-1.1.1.zip
+Compress-Archive -Path out\package\DoubaoDock -DestinationPath dist\DoubaoDock-1.2.0.zip -Force
+Get-FileHash dist\DoubaoDock-1.2.0.zip

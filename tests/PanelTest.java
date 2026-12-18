@@ -50,6 +50,13 @@ public final class PanelTest {
                 frame.add(panel);frame.setSize(760,650);frame.setLocationRelativeTo(null);frame.setVisible(true);
             });
             verifyAttached();
+            if(mock && java.util.Arrays.asList(args).contains("drag")){
+                DragTest.exercise(initial.h,canvas);
+                u.SetWindowPlacement(h,initial.placement);
+                Thread.sleep(450);
+                edt(panel::reconnect);
+                verifyAttached();
+            }
             edt(()->frame.setSize(495,570));
             verifyAttached();
             edt(()->panel.setVisible(false));

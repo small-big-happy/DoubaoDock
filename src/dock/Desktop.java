@@ -107,12 +107,15 @@ final class Desktop {
         width=r.right;
         height=r.bottom;
     }
-    void restore() {
-        if(!changed || !alive()) return;
+    void detachFrame() {
         if(embedded()) u.SetParent(h,null);
         check(u.GetParent(h)==null || u.GetDesktopWindow().equals(u.GetParent(h)),"解除嵌入失败");
         u.SetWindowLong(h,STYLE,style&~(MIN|MAX));
         u.SetWindowLong(h,EXSTYLE,ex);
+    }
+    void restore() {
+        if(!changed || !alive()) return;
+        detachFrame();
         u.SetWindowPos(h,null,0,0,0,0,KEEP_Z|3|FRAME_CHANGED);
         check(u.SetWindowPlacement(h,placement).booleanValue(),"恢复窗口位置失败");
         if((style&VISIBLE)==0) u.ShowWindow(h,0);

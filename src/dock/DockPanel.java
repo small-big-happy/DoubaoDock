@@ -19,6 +19,8 @@ final class DockPanel extends JPanel {
     private final JLabel status=new JLabel("正在查找桌面端…");
     private final JPanel header=new JPanel(new BorderLayout(8,0));
     private final Timer timer=new Timer(400,e->tick());
+    private final DragOut drag=new DragOut();
+    private final Timer dragTimer=new Timer(32,e->checkDrag());
     private boolean recovering;
     private long retryAfter;
     private final java.util.function.Supplier<HWND> finder;
@@ -61,6 +63,23 @@ final class DockPanel extends JPanel {
         });
     }
     boolean connected(){return session!=null;}
+    private void checkDrag() {
+        if(disposed || paused || busy || session==null || !canvas.isShowing()) return;
+        busy=true;
+        try {
+            if(drag.poll(session)){
+                paused=true;
+                release(false);
+                message("已拖到桌面");
+            }
+        } catch(RuntimeException | LinkageError failure) {
+            paused=true;
+            release(false);
+            if(!connected()) message("请重新连接豆包");
+        } finally {
+            busy=false;
+        }
+    }
     void popOut() {
         if(disposed || !connected() || busy || Desktop.api.IsHungAppWindow(session.h)) return;
         paused=true;
@@ -100,6 +119,8 @@ final class DockPanel extends JPanel {
             && (Desktop.u.GetWindowLong(parked.h,Desktop.STYLE)&Desktop.MIN)!=0;
     }
     private void release(boolean popOut) {
+        dragTimer.stop();
+        drag.reset();
         search=null;
         waiting=false;
         recovering=false;
@@ -175,6 +196,7 @@ final class DockPanel extends JPanel {
                 parked=null;
                 owner=this;
                 session.attach(canvas);
+                dragTimer.start();
                 recovering=false;
                 timer.setDelay(1800);
                 header.setVisible(false);
