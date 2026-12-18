@@ -6,20 +6,20 @@
 
 适用环境为 Windows x64、PyCharm Professional 2024.1.4（PY-241.18034.82）和已安装的豆包桌面端。
 
-1. 从 [Releases](https://github.com/small-big-happy/DoubaoDock/releases) 下载 `DoubaoDock-1.1.0.zip`，无需解压。
+1. 从 [Releases](https://github.com/small-big-happy/DoubaoDock/releases) 下载 `DoubaoDock-1.1.1.zip`，无需解压。
 2. 在 Settings → Plugins → 齿轮 → Install Plugin from Disk 选择 ZIP，然后正常重启 PyCharm。
 3. 打开项目，在编辑器按 **Alt+D**，或选择 View → Tool Windows → 豆包。插件会尝试查找或启动桌面客户端。使用自定义安装位置时先手动打开豆包。
 4. 拖动侧栏边缘调整宽度。标题栏提供“重新连接豆包”和“独立窗口”。手动切到桌面后，点击“连接豆包”回到侧栏。
+
+## 1.1.1
+
+插件沿用 PyCharm 当前的主题与编辑器配色。若曾安装旧版附带的独立主题，可在 Settings → Appearance & Behavior → Appearance 与 Editor → Color Scheme 中分别选回 Dark，再从 Plugins 卸载“豆包夜色”。豆包客户端自身的外观仍由客户端控制。
 
 ## 1.1.0
 
 - 连接后隐藏额外状态行，保留客户端自身的操作区。标题栏使用 IDE 自带按钮，侧栏图标改为蓝色线框气泡。
 - 响应窗口尺寸变化，减少空闲时的定时检查。窗口丢失后短暂等待客户端重新出现，超时后提供手动重连。主动退出客户端时不会持续拉起进程。
 - 通过 Tools → 打开或收起豆包 切换侧栏。在 Settings → Keymap 搜索该操作可以改键。焦点在豆包输入框中时，先点击编辑器再按快捷键。
-
-## 可选配色
-
-从同一版本下载 DoubaoNight-1.0.0.zip，按插件安装方式安装并重启。在 Appearance & Behavior → Appearance 选择 Doubao Night，在 Editor → Color Scheme 中导入 DoubaoBlack.icls，选择 Doubao Black。要恢复原色，两处都选 Dark。
 
 ## 故障处理
 

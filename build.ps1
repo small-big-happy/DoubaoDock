@@ -12,13 +12,5 @@ $sources=(Get-ChildItem src\dock\*.java).FullName
 if ($LASTEXITCODE){throw "Compile failed"}
 & jar --create --file "$lib\DoubaoDock.jar" -C $classes . -C resources .
 if ($LASTEXITCODE){throw "Jar failed"}
-Compress-Archive -Path out\package\DoubaoDock -DestinationPath dist\DoubaoDock-1.1.0.zip -Force
-Get-FileHash dist\DoubaoDock-1.1.0.zip
-
-
-$themeLib="out\theme-package\DoubaoNight\lib"
-New-Item -ItemType Directory -Force $themeLib | Out-Null
-& jar --create --file "$themeLib\DoubaoNight.jar" -C theme .
-if ($LASTEXITCODE){throw "Theme packaging failed"}
-Compress-Archive -Path out\theme-package\DoubaoNight -DestinationPath dist\DoubaoNight-1.0.0.zip -Force
-Copy-Item theme-settings\DoubaoBlack.icls dist -Force
+Compress-Archive -Path out\package\DoubaoDock -DestinationPath dist\DoubaoDock-1.1.1.zip -Force
+Get-FileHash dist\DoubaoDock-1.1.1.zip
