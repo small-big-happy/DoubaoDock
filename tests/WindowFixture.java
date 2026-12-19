@@ -33,14 +33,23 @@ public final class WindowFixture {
         HWND h=u.CreateWindowEx(0,wc.lpszClassName,"Dock fixture",FRAME|VISIBLE,
                 120,130,780,680,null,null,wc.hInstance,null);
         check(h!=null,"fixture create");
+        if(args.length>0 && args[0].equals("stale")){
+            wc.lpszClassName="Chrome_RenderWidgetHostHWND";
+            u.RegisterClassEx(wc);
+            u.CreateWindowEx(0,wc.lpszClassName,"",CHILD,0,0,640,420,h,null,wc.hInstance,null);
+            HWND popup=u.CreateWindowEx(0x80,"Chrome_WidgetWin_1","Chat fixture",POPUP|VISIBLE,
+                240,160,520,600,null,null,wc.hInstance,null);
+            u.CreateWindowEx(0,wc.lpszClassName,"",CHILD|VISIBLE,10,10,500,580,popup,null,wc.hInstance,null);
+        }
         System.out.println(Pointer.nativeValue(h.getPointer()));
         MSG m=new MSG();
         while(u.GetMessage(m,null,0,0)>0) u.DispatchMessage(m);
     }
-    static HWND start() throws Exception {
+    static HWND start() throws Exception {return start("normal");}
+    static HWND start(String mode) throws Exception {
         child=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java.exe").toString(),
             "-Djna.boot.library.path="+System.getProperty("jna.boot.library.path"),
-            "-cp",System.getProperty("java.class.path"),WindowFixture.class.getName())
+            "-cp",System.getProperty("java.class.path"),WindowFixture.class.getName(),mode)
             .redirectError(ProcessBuilder.Redirect.INHERIT).start();
         handle=new HWND(Pointer.createConstant(Long.parseLong(child.inputReader().readLine())));
         return handle;

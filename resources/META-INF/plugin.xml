@@ -1,7 +1,7 @@
 <idea-plugin>
   <id>local.doubao.desktop.dock</id>
   <name>豆包侧栏</name>
-  <version>1.2.0</version>
+  <version>1.3.0</version>
   <vendor>Local</vendor>
   <description>将 Windows 上的豆包桌面客户端嵌入 PyCharm 右侧工具窗口，可随时还原为独立窗口。非官方个人插件。</description>
   <idea-version since-build="241" until-build="241.*"/>

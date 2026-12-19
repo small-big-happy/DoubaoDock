@@ -87,6 +87,31 @@ public final class PanelTest {
             edt(()->{frame.remove(panel);panel.dispose();});
             verifyRestored();
             System.out.println("PASS lifecycle");
+            if(mock){
+                WindowFixture.stop();
+                var root=WindowFixture.start("stale");
+                check(Surface.oversized(1214,1688,3840,2088),"missed stale drawing layer");
+                check(!Surface.oversized(1214,1688,1215,1689),"small border difference");
+                check(Surface.stale(root),"hidden input not detected");
+                var popup=Surface.chatPopup(pid(root));
+                check(popup!=null && !Surface.stale(popup),"usable popup not found");
+                var start=bounds(popup);
+                edt(()->{
+                    panel=new DockPanel(()->WindowFixture.handle);
+                    frame.add(panel);
+                    frame.validate();
+                    frame.toFront();
+                });
+                Thread.sleep(5800);
+                edt(()->{
+                    check(panel.inPopupMode(),"fallback failed");
+                    check(u.GetParent(root)==null && u.GetParent(popup)==null,"reparented stale content");
+                    check(bounds(popup).left!=start.left,"popup did not follow panel");
+                    panel.dispose();
+                });
+                check(bounds(popup).left==start.left,"popup position not restored");
+                System.out.println("PASS stale input fallback");
+            }
         } finally {
             edt(()->{if(panel!=null) panel.dispose();if(frame!=null)frame.dispose();});
             if(mock) WindowFixture.stop();

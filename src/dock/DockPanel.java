@@ -2,16 +2,23 @@ package dock;
 
 import java.awt.*;
 import java.awt.event.HierarchyEvent;
+import java.awt.event.WindowStateListener;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import com.sun.jna.platform.win32.WinDef.HWND;
+import dock.Desktop.Exit;
 
 final class DockPanel extends JPanel {
     // All state other than the window search is confined to the Swing event thread.
     private static DockPanel owner;
     private Desktop session, parked;
+    private ChatPopup popup;
+    private boolean preparing;
+    private long readyAfter, staleSince;
+    private int waitingForPopup;
+    private static final long SURFACE_GRACE_NS=3_000_000_000L;
     private boolean disposed, paused, busy, waiting;
     private long until;
     private CompletableFuture<HWND> search;
@@ -24,10 +31,26 @@ final class DockPanel extends JPanel {
     private boolean recovering;
     private long retryAfter;
     private final java.util.function.Supplier<HWND> finder;
+    private Window hostWindow;
+    private final WindowStateListener hostListener=e->{
+        if((e.getNewState()&Frame.ICONIFIED)!=0 && (e.getOldState()&Frame.ICONIFIED)==0)
+            onHostMinimized(e.getWindow());
+    };
+    private void watchHost(Window window) {
+        if(hostWindow==window) return;
+        if(hostWindow!=null) hostWindow.removeWindowStateListener(hostListener);
+        hostWindow=window;
+        if(window!=null) window.addWindowStateListener(hostListener);
+    }
     private final Canvas canvas=new Canvas(){
+        @Override public void addNotify(){
+            super.addNotify();
+            if(!disposed) watchHost(SwingUtilities.getWindowAncestor(this));
+        }
         // A foreign HWND must be detached before Windows destroys its parent.
         @Override public void removeNotify(){
             park();
+            watchHost(null);
             super.removeNotify();
         }
     };
@@ -62,33 +85,66 @@ final class DockPanel extends JPanel {
             }
         });
     }
-    boolean connected(){return session!=null;}
+    boolean connected(){return session!=null || popup!=null;}
+    boolean inPopupMode(){return popup!=null;}
+    private boolean iconified(){
+        return hostWindow instanceof Frame f && (f.getExtendedState()&Frame.ICONIFIED)!=0;
+    }
+    private void onHostMinimized(Window window) {
+        if(disposed || window!=hostWindow || paused) return;
+        if(busy){
+            SwingUtilities.invokeLater(()->onHostMinimized(window));
+            return;
+        }
+        if(connected() || search!=null || waiting || recovering || waitingForPopup!=0 || parked!=null)
+            leaveForDesktop(Exit.MINIMIZE);
+    }
+    private void leaveForDesktop(Exit exit) {
+        paused=true;
+        parked=null;
+        release(exit);
+        if(!connected()) message(exit==Exit.MAXIMIZE?"豆包已在桌面最大化":"豆包已收起，可单独打开");
+    }
+    // Check these transitions before either resizing the child or interpreting
+    // a title-bar gesture as a drag. A maximized child is still clipped by AWT.
+    private boolean desktopRequested(){
+        if(iconified()){
+            leaveForDesktop(Exit.MINIMIZE);
+            return true;
+        }
+        if(preparing || session==null) return false;
+        int flags=Desktop.u.GetWindowLong(session.h,Desktop.STYLE);
+        if((flags&(Desktop.MAX|Desktop.MIN))==0 || !session.embedded()) return false;
+        leaveForDesktop((flags&Desktop.MIN)!=0?Exit.MINIMIZE:Exit.MAXIMIZE);
+        return true;
+    }
     private void checkDrag() {
-        if(disposed || paused || busy || session==null || !canvas.isShowing()) return;
+        if(disposed || paused || busy || session==null) return;
         busy=true;
         try {
+            if(desktopRequested() || !canvas.isShowing()) return;
             if(drag.poll(session)){
                 paused=true;
-                release(false);
+                release(Exit.RESTORE);
                 message("已拖到桌面");
             }
         } catch(RuntimeException | LinkageError failure) {
             paused=true;
-            release(false);
+            release(Exit.RESTORE);
             if(!connected()) message("请重新连接豆包");
         } finally {
             busy=false;
         }
     }
     void popOut() {
-        if(disposed || !connected() || busy || Desktop.api.IsHungAppWindow(session.h)) return;
+        if(disposed || !connected() || busy || (session!=null && Desktop.api.IsHungAppWindow(session.h))) return;
         paused=true;
-        release(true);
+        release(Exit.OPEN);
         if(!connected()) message("已回到桌面");
     }
     void reconnect() {
-        if(disposed || busy || (connected() && Desktop.api.IsHungAppWindow(session.h))) return;
-        release(false);
+        if(disposed || busy || (session!=null && Desktop.api.IsHungAppWindow(session.h))) return;
+        release(Exit.RESTORE);
         if(connected()) return;
         paused=false;
         recovering=false;
@@ -100,12 +156,16 @@ final class DockPanel extends JPanel {
         header.setVisible(true);
         status.setText(text);
         status.setToolTipText(text);
-        action.setText(session==null?"连接豆包":"独立窗口");
-        action.setEnabled(session!=null || paused);
+        action.setText(connected()?"独立窗口":"连接豆包");
+        action.setEnabled(connected() || paused || waitingForPopup!=0);
     }
     private void park() {
+        if(!disposed && !paused && connected() && iconified()){
+            leaveForDesktop(Exit.MINIMIZE);
+            return;
+        }
         Desktop previous=session;
-        release(false);
+        release(Exit.RESTORE);
         if(previous!=null && session==null && !disposed && !paused && previous.alive()
                 && (previous.style&(Desktop.VISIBLE|Desktop.MIN))==Desktop.VISIBLE) {
             // A removed Canvas cannot keep a live child. Minimize the restored desktop
@@ -118,21 +178,24 @@ final class DockPanel extends JPanel {
         return parked!=null && parked.alive() && Desktop.u.GetParent(parked.h)==null
             && (Desktop.u.GetWindowLong(parked.h,Desktop.STYLE)&Desktop.MIN)!=0;
     }
-    private void release(boolean popOut) {
+    private void release(Exit exit) {
         dragTimer.stop();
         drag.reset();
         search=null;
         waiting=false;
         recovering=false;
         retryAfter=0;
+        preparing=false;
+        staleSince=0;
+        waitingForPopup=0;
+        if(popup!=null) {
+            popup.release(exit);
+            popup=null;
+        }
+        if(owner==this && session==null) owner=null;
         if(session==null) return;
         try {
-            session.restore();
-            if(popOut && session.alive()) {
-                if((session.style&(Desktop.MIN|Desktop.VISIBLE))!=Desktop.VISIBLE)
-                    Desktop.u.ShowWindow(session.h,9);
-                Desktop.u.SetForegroundWindow(session.h);
-            }
+            session.release(exit);
             session=null;
             if(owner==this) owner=null;
         } catch(RuntimeException | LinkageError error) {
@@ -140,31 +203,93 @@ final class DockPanel extends JPanel {
             message("还原失败，请重试独立窗口");
         }
     }
+    private void startFallback(){
+        Desktop unhealthy=session;
+        release(Exit.RESTORE);
+        if(session!=null) return;
+        if(unhealthy.alive() && (Desktop.u.GetWindowLong(unhealthy.h,Desktop.STYLE)
+            &(Desktop.VISIBLE|Desktop.MIN))==Desktop.VISIBLE)
+            Desktop.u.ShowWindow(unhealthy.h,7);
+        waitingForPopup=unhealthy.process;
+        owner=this;
+        timer.setDelay(800);
+        message("主窗口未刷新，请右键豆包悬浮球打开对话浮窗");
+        findPopup();
+    }
+    private void findPopup() {
+        HWND h=Surface.chatPopup(waitingForPopup);
+        if(h==null) {
+            if(ProcessHandle.of(waitingForPopup).isEmpty()) {
+                release(Exit.RESTORE);
+                recovering=true;
+            }
+            return;
+        }
+        popup=new ChatPopup(h,new HWND(com.sun.jna.Native.getComponentPointer(canvas)));
+        waitingForPopup=0;
+        timer.setDelay(90);
+        message("兼容模式 · 对话浮窗");
+        popup.follow();
+    }
+    private void updateSession() {
+        if(!session.alive() || (!preparing && (!session.embedded()
+            || (Desktop.u.GetWindowLong(session.h,Desktop.STYLE)&Desktop.VISIBLE)==0))) {
+            boolean lost=!session.alive();
+            release(Exit.RESTORE);
+            if(connected()) return;
+            paused=!lost;
+            recovering=lost;
+            retryAfter=System.nanoTime()+1_500_000_000L;
+            timer.setDelay(400);
+            message(lost?"连接中断，正在重新查找…":"豆包已收起，可重新连接");
+            return;
+        }
+        if(Desktop.api.IsHungAppWindow(session.h)) {
+            message("正在等待豆包响应…");
+            action.setEnabled(false);
+            return;
+        }
+        if(Surface.frameIconified(session.host)){
+            leaveForDesktop(Exit.MINIMIZE);
+            return;
+        }
+        if(!Desktop.u.IsWindowVisible(session.host)) {staleSince=0;return;}
+        long now=System.nanoTime();
+        if(preparing && now<readyAfter) return;
+        if(!preparing) session.resize(false);
+        if(Surface.stale(session.h)) {
+            if(staleSince==0) staleSince=now;
+            if(now-staleSince>=SURFACE_GRACE_NS) startFallback();
+            return;
+        }
+        staleSince=0;
+        if(preparing){
+            session.attach(canvas);
+            preparing=false;
+            dragTimer.start();
+            recovering=false;
+            timer.setDelay(1800);
+        }
+        if(header.isVisible()){
+            header.setVisible(false);
+            revalidate();
+        }
+    }
     private void tick() {
         if(disposed || paused || busy || !canvas.isShowing() || canvas.getWidth()<2 || canvas.getHeight()<2) return;
         busy=true;
         try {
-            if(session!=null) {
-                if(!session.embedded() || (Desktop.u.GetWindowLong(session.h,Desktop.STYLE)&Desktop.VISIBLE)==0) {
-                    boolean lost=!session.alive();
-                    release(false);
-                    if(connected()) return;
-                    paused=!lost;
-                    recovering=lost;
-                    retryAfter=System.nanoTime()+1_500_000_000L;
-                    timer.setDelay(400);
-                    message(lost?"连接中断，正在重新查找…":"豆包已收起，可重新连接");
-                    return;
+            if(desktopRequested()) return;
+            if(popup!=null){
+                if(!popup.follow()){
+                    paused=true;
+                    release(Exit.OPEN);
+                    message("已解除浮窗停靠");
                 }
-                if(Desktop.api.IsHungAppWindow(session.h)) {
-                    message("正在等待豆包响应…");
-                    action.setEnabled(false);
-                    return;
-                }
-                if(header.isVisible()) header.setVisible(false);
-                session.resize(false);
                 return;
             }
+            if(waitingForPopup!=0){findPopup();return;}
+            if(session!=null){updateSession();return;}
             if(owner!=null && owner!=this) {
                 paused=true;
                 message("请先收起其他项目的豆包侧栏");
@@ -195,16 +320,19 @@ final class DockPanel extends JPanel {
                 if(stillParked() && parked.h.equals(h)) session=parked;
                 parked=null;
                 owner=this;
-                session.attach(canvas);
-                dragTimer.start();
-                recovering=false;
-                timer.setDelay(1800);
-                header.setVisible(false);
-                revalidate();
+                if((Desktop.u.GetWindowLong(h,Desktop.STYLE)&Desktop.MIN)!=0
+                    && Surface.stale(h) && Surface.chatPopup(session.process)!=null){
+                    startFallback();
+                    return;
+                }
+                session.prepare(canvas);
+                preparing=true;
+                readyAfter=System.nanoTime()+350_000_000L;
+                message("正在检查豆包显示…");
             }
         } catch(RuntimeException | LinkageError error) {
             paused=true;
-            release(false);
+            release(Exit.RESTORE);
             if(session==null) message(error instanceof IllegalStateException ? error.getMessage():"连接失败，请打开豆包后重试");
         } finally {
             busy=false;
@@ -212,8 +340,9 @@ final class DockPanel extends JPanel {
     }
     void dispose() {
         disposed=true;
+        watchHost(null);
         timer.stop();
-        release(false);
+        release(Exit.RESTORE);
         if(stillParked()) Desktop.u.SetWindowPlacement(parked.h,parked.placement);
         parked=null;
     }
