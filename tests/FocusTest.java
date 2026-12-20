@@ -1,0 +1,129 @@
+package dock;
+
+import com.sun.jna.Native;
+import com.sun.jna.platform.win32.WinDef.*;
+import com.sun.jna.platform.win32.WinUser.GUITHREADINFO;
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.InputEvent;
+import java.util.function.BooleanSupplier;
+import static dock.Desktop.*;
+import static dock.PanelTest.*;
+
+// Real cross-process focus changes. Only send test characters to a verified
+// fixture or this test's own frame, never to the desktop keyboard queue.
+public final class FocusTest {
+    private static final JTextField editor=new JTextField();
+    private static HWND ide, app;
+    private static Robot robot;
+
+    private static HWND focus() {
+        GUITHREADINFO info=new GUITHREADINFO();
+        info.cbSize=info.size();
+        check(u.GetGUIThreadInfo(0,info),"focus query");
+        return info.hwndFocus;
+    }
+    private static void await(BooleanSupplier ready,String reason) throws Exception {
+        for(int i=0;i<100;i++) {
+            if(ready.getAsBoolean()) return;
+            Thread.sleep(15);
+        }
+        throw new AssertionError(reason+" foreground="+u.GetForegroundWindow()+" focus="+focus());
+    }
+    private static void click(HWND target,int x,int y,int hold) throws Exception {
+        check(ide.equals(u.GetForegroundWindow()),"test is not active");
+        DragTest.move(x,y);
+        check(target.equals(DragTest.mouse.WindowFromPoint(((long)y<<32)|(x&0xffffffffL))),"test area obscured");
+        check(u.GetAsyncKeyState(1)>=0 && u.GetSystemMetrics(23)==0,"mouse busy or remapped");
+        robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+        try { Thread.sleep(hold); }
+        finally { robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK); }
+        await(()->target.equals(focus()),"expected focus on "+type(target));
+    }
+    private static void typeIntoTest(HWND expected, int msg, int key, long flags) {
+        HWND target=focus();
+        check(expected.equals(target) && ide.equals(u.GetForegroundWindow()),"wrong focus");
+        check((app.equals(target) && app.equals(WindowFixture.handle) && pid(target)==WindowFixture.child.pid())
+            || (ide.equals(target) && pid(target)==ProcessHandle.current().pid()),"fixture only");
+        u.PostMessage(target,msg,new WPARAM(key),new LPARAM(flags));
+    }
+    private static int received() {
+        return u.SendMessage(app,WindowFixture.LAST_CHAR,new WPARAM(0),new LPARAM(0)).intValue();
+    }
+    private static void key(HWND h) {
+        typeIntoTest(h,0x100,0x37,0x80001);  // WM_KEYDOWN, 7
+        typeIntoTest(h,0x101,0x37,0xc0080001L);
+    }
+    private static void exercise() throws Exception {
+        RECT box=bounds(app);
+        int x=box.left+240,y=box.top+220;
+        RECT outer=bounds(ide);
+        int line=box.top-20;
+        check(line>outer.top,"missing editor");
+        click(ide,x,line,55);
+        click(app,x,y,55);
+        key(app);
+        await(()->received()=='7',"fixture missed key");
+        typeIntoTest(app,0x102,'豆',1);
+        await(()->received()=='豆',"fixture missed Unicode");
+        edt(()->check(editor.getText().isEmpty(),"text leaked to IDE"));
+        click(ide,x,line,55);
+        key(ide);
+        await(()->editor.getDocument().getLength()==1,"editor missed key");
+        edt(()->{check(editor.getText().equals("7"),"editor content");editor.setText("");});
+        check(received()=='豆',"text leaked to client");
+        System.out.println("PASS native keyboard, Unicode and editor return");
+        HWND edit=u.FindWindowEx(app,null,"EDIT",null);
+        check(edit!=null,"missing native edit control");
+        RECT e=bounds(edit);
+        click(edit,e.left+25,e.top+10,55);
+        Thread.sleep(120);
+        check(edit.equals(focus()),"stole focus from native edit");
+        click(ide,x,line,35);
+        for(int i=0;i<4;i++) {
+            click(app,x,y,1);
+            click(ide,x,line,1);
+        }
+        System.out.println("PASS native subcontrol and rapid switches");
+    }
+    private static long workers() {
+        return Thread.getAllStackTraces().keySet().stream()
+            .filter(t->t.isAlive() && t.getName().equals("DoubaoDock focus")).count();
+    }
+    public static void main(String[] args) throws Exception {
+        robot=new Robot();
+        POINT original=new POINT();
+        u.GetCursorPos(original);
+        try {
+            app=WindowFixture.start("focus");
+            initial=new Desktop(app);
+            edt(()->{
+                frame=new JFrame("DoubaoDock focus test");
+                panel=new DockPanel(()->WindowFixture.handle);
+                for(Component c:panel.getComponents()) if(c instanceof Canvas a) canvas=a;
+                editor.setPreferredSize(new Dimension(460,55));
+                frame.add(editor,BorderLayout.NORTH);
+                frame.add(panel,BorderLayout.CENTER);
+                frame.setSize(680,560);
+                frame.setLocationRelativeTo(null);
+                frame.setVisible(true);
+                frame.toFront();
+                ide=new HWND(Native.getComponentPointer(frame));
+            });
+            verifyAttached();
+            exercise();
+            edt(()->panel.openDesktop("已切换到桌面"));
+            await(()->workers()==0,"listener survived detach");
+            edt(()->{frame.toFront();clickConnect();});
+            verifyAttached();
+            await(()->workers()==1,"missing or duplicate listeners");
+            exercise();
+        } finally {
+            edt(()->{if(panel!=null)panel.dispose();if(frame!=null)frame.dispose();});
+            u.SetCursorPos(original.x,original.y);
+            WindowFixture.stop();
+        }
+        await(()->workers()==0,"listener survived disposal");
+        System.out.println("PASS focus reconnect and cleanup");
+    }
+}

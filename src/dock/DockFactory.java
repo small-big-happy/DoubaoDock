@@ -19,13 +19,6 @@ public final class DockFactory implements ToolWindowFactory, DumbAware {
         window.setTitleActions(List.of(
             new DumbAwareAction("重新连接豆包","重新查找并嵌入桌面客户端",AllIcons.Actions.Refresh) {
                 @Override public void actionPerformed(AnActionEvent e) {panel.reconnect();}
-            },
-            new DumbAwareAction("独立窗口","将豆包还原到桌面",AllIcons.Actions.MoveToWindow) {
-                @Override public void actionPerformed(AnActionEvent e) {panel.popOut();}
-                @Override public com.intellij.openapi.actionSystem.ActionUpdateThread getActionUpdateThread() {
-                    return com.intellij.openapi.actionSystem.ActionUpdateThread.EDT;
-                }
-                @Override public void update(AnActionEvent e){e.getPresentation().setEnabled(panel.connected());}
             }
         ));
     }

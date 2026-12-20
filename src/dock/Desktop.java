@@ -19,6 +19,9 @@ final class Desktop {
         Pointer GetWindowDpiAwarenessContext(HWND h);
         boolean AreDpiAwarenessContextsEqual(Pointer a, Pointer b);
         int GetDpiForWindow(HWND h);
+        HWND GetFocus();
+        boolean IsChild(HWND parent, HWND child);
+        HWND WindowFromPoint(long point);
     }
     static final Extra api = Native.load("user32", Extra.class);
     static final int STYLE=-16, EXSTYLE=-20, CHILD=0x40000000, VISIBLE=0x10000000,

@@ -14,6 +14,7 @@ final class DockPanel extends JPanel {
     // All state other than the window search is confined to the Swing event thread.
     private static DockPanel owner;
     private Desktop session, parked;
+    private DockFocus focus;
     private ChatPopup popup;
     private boolean preparing;
     private long readyAfter, staleSince;
@@ -22,7 +23,7 @@ final class DockPanel extends JPanel {
     private boolean disposed, paused, busy, waiting;
     private long until;
     private CompletableFuture<HWND> search;
-    private final JButton action=new JButton("连接豆包");
+    private final JButton connectButton=new JButton("连接豆包");
     private final JLabel status=new JLabel("正在查找桌面端…");
     private final JPanel header=new JPanel(new BorderLayout(8,0));
     private final Timer timer=new Timer(400,e->tick());
@@ -58,16 +59,16 @@ final class DockPanel extends JPanel {
     DockPanel(java.util.function.Supplier<HWND> finder) {
         super(new BorderLayout());
         this.finder=finder;
-        action.setEnabled(false);
+        connectButton.setEnabled(false);
         header.setBorder(new EmptyBorder(5,8,5,8));
         header.add(status,BorderLayout.CENTER);
-        header.add(action,BorderLayout.EAST);
+        header.add(connectButton,BorderLayout.EAST);
         add(header,BorderLayout.NORTH);
         canvas.setBackground(getBackground());
         canvas.setFocusable(false);
         canvas.setMinimumSize(new Dimension(1,1));
         add(canvas,BorderLayout.CENTER);
-        action.addActionListener(e->{if(connected()) popOut(); else reconnect();});
+        connectButton.addActionListener(e->reconnect());
         canvas.addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override public void componentResized(java.awt.event.ComponentEvent event) {
                 if(connected()) tick();
@@ -123,6 +124,10 @@ final class DockPanel extends JPanel {
         busy=true;
         try {
             if(desktopRequested() || !canvas.isShowing()) return;
+            if(focus!=null && focus.failed()){
+                openDesktop("键盘焦点同步失败，已切换到独立窗口");
+                return;
+            }
             if(drag.poll(session)){
                 paused=true;
                 release(Exit.RESTORE);
@@ -136,11 +141,10 @@ final class DockPanel extends JPanel {
             busy=false;
         }
     }
-    void popOut() {
-        if(disposed || !connected() || busy || (session!=null && Desktop.api.IsHungAppWindow(session.h))) return;
+    void openDesktop(String reason) {
         paused=true;
         release(Exit.OPEN);
-        if(!connected()) message("已回到桌面");
+        if(!connected()) message(reason);
     }
     void reconnect() {
         if(disposed || busy || (session!=null && Desktop.api.IsHungAppWindow(session.h))) return;
@@ -156,8 +160,8 @@ final class DockPanel extends JPanel {
         header.setVisible(true);
         status.setText(text);
         status.setToolTipText(text);
-        action.setText(connected()?"独立窗口":"连接豆包");
-        action.setEnabled(connected() || paused || waitingForPopup!=0);
+        connectButton.setVisible(!connected() || paused);
+        connectButton.setEnabled(paused || waitingForPopup!=0);
     }
     private void park() {
         if(!disposed && !paused && connected() && iconified()){
@@ -179,6 +183,7 @@ final class DockPanel extends JPanel {
             && (Desktop.u.GetWindowLong(parked.h,Desktop.STYLE)&Desktop.MIN)!=0;
     }
     private void release(Exit exit) {
+        if(focus!=null){focus.close();focus=null;}
         dragTimer.stop();
         drag.reset();
         search=null;
@@ -200,7 +205,7 @@ final class DockPanel extends JPanel {
             if(owner==this) owner=null;
         } catch(RuntimeException | LinkageError error) {
             paused=true;
-            message("还原失败，请重试独立窗口");
+            message("还原失败，请重新连接豆包");
         }
     }
     private void startFallback(){
@@ -246,7 +251,6 @@ final class DockPanel extends JPanel {
         }
         if(Desktop.api.IsHungAppWindow(session.h)) {
             message("正在等待豆包响应…");
-            action.setEnabled(false);
             return;
         }
         if(Surface.frameIconified(session.host)){
@@ -265,6 +269,7 @@ final class DockPanel extends JPanel {
         staleSince=0;
         if(preparing){
             session.attach(canvas);
+            focus=new DockFocus(session.h,session.host);
             preparing=false;
             dragTimer.start();
             recovering=false;
@@ -281,11 +286,7 @@ final class DockPanel extends JPanel {
         try {
             if(desktopRequested()) return;
             if(popup!=null){
-                if(!popup.follow()){
-                    paused=true;
-                    release(Exit.OPEN);
-                    message("已解除浮窗停靠");
-                }
+                if(!popup.follow()) openDesktop("已解除浮窗停靠");
                 return;
             }
             if(waitingForPopup!=0){findPopup();return;}

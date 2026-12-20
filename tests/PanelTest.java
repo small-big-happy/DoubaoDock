@@ -11,12 +11,24 @@ public final class PanelTest {
 
     static Desktop initial;
     static void edt(Runnable r) throws Exception { SwingUtilities.invokeAndWait(r); }
+    static JButton connectionButton() {
+        JPanel header=(JPanel)((BorderLayout)panel.getLayout()).getLayoutComponent(BorderLayout.NORTH);
+        JButton connect=(JButton)((BorderLayout)header.getLayout()).getLayoutComponent(BorderLayout.EAST);
+        check("连接豆包".equals(connect.getText()),"unexpected sidebar action");
+        return connect;
+    }
+    static void clickConnect() {
+        JButton connect=connectionButton();
+        check(connect.isShowing() && connect.isEnabled(),"missing reconnect button");
+        connect.doClick(0);
+    }
     static void verifyAttached() throws Exception {
         for(int i=0;i<30 && u.GetParent(initial.h)==null;i++) Thread.sleep(200);
         Thread.sleep(550);
         edt(()->{
             var host=new com.sun.jna.platform.win32.WinDef.HWND(com.sun.jna.Native.getComponentPointer(canvas));
             check(host.equals(u.GetParent(initial.h)),"wrong parent");
+            check(!connectionButton().isVisible(),"extra button while docked");
             check(bounds(host).toString().equals(bounds(initial.h).toString()),"wrong size");
             System.out.println("PASS attached at "+bounds(host));
         });
@@ -54,7 +66,7 @@ public final class PanelTest {
                 DragTest.exercise(initial.h,canvas);
                 u.SetWindowPlacement(h,initial.placement);
                 Thread.sleep(450);
-                edt(panel::reconnect);
+                edt(PanelTest::clickConnect);
                 verifyAttached();
             }
             edt(()->frame.setSize(495,570));
@@ -67,13 +79,13 @@ public final class PanelTest {
             } else verifyRestored();
             edt(()->panel.setVisible(true));
             verifyAttached();
-            edt(panel::popOut);
+            edt(()->panel.openDesktop("已切换到桌面"));
             Thread.sleep(500);
             check(u.GetParent(h)==null && u.IsWindowVisible(h) && (u.GetWindowLong(h,STYLE)&MIN)==0,"pop-out");
             System.out.println("PASS pop-out");
             u.SetWindowPlacement(h,initial.placement);
             Thread.sleep(450);
-            edt(panel::reconnect);
+            edt(PanelTest::clickConnect);
             verifyAttached();
             edt(panel::reconnect);
             Thread.sleep(1200);
@@ -102,9 +114,25 @@ public final class PanelTest {
                     frame.validate();
                     frame.toFront();
                 });
-                Thread.sleep(5800);
+                // The popup only follows an active IDE or an active chat. Starting
+                // the separate fixture process can take activation away from AWT.
+                for(int i=0;i<80;i++){
+                    Thread.sleep(100);
+                    boolean[] ready={false};
+                    edt(()->ready[0]=panel.inPopupMode());
+                    if(!ready[0]) continue;
+                    if(bounds(popup).left!=start.left) break;
+                    if(i%10==0) {
+                        var ide=new com.sun.jna.platform.win32.WinDef.HWND(com.sun.jna.Native.getComponentPointer(frame));
+                        var active=u.GetForegroundWindow();
+                        System.out.println("Popup waiting for activation, IDE="+ide.equals(active)
+                            +" chat="+popup.equals(active));
+                        u.SetForegroundWindow(ide);
+                    }
+                }
                 edt(()->{
                     check(panel.inPopupMode(),"fallback failed");
+                    check(!connectionButton().isVisible(),"extra button in popup mode");
                     check(u.GetParent(root)==null && u.GetParent(popup)==null,"reparented stale content");
                     check(bounds(popup).left!=start.left,"popup did not follow panel");
                     panel.dispose();
