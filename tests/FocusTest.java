@@ -90,6 +90,33 @@ public final class FocusTest {
         return Thread.getAllStackTraces().keySet().stream()
             .filter(t->t.isAlive() && t.getName().equals("DoubaoDock focus")).count();
     }
+    private static void reconnectMinimized(boolean fromDock) throws Exception {
+        if(fromDock) {
+            RECT r=bounds(app);
+            click(app,r.left+200,r.top+210,45);
+        } else {
+            edt(()->panel.openDesktop("已切换到桌面"));
+        }
+        u.ShowWindow(app,7);
+        await(()->u.GetParent(app)==null && (u.GetWindowLong(app,STYLE)&MIN)!=0
+            && workers()==0,"not detached and minimized");
+        edt(frame::toFront);
+        await(()->ide.equals(u.GetForegroundWindow()),"IDE not active before connection");
+        edt(PanelTest::clickConnect);
+        verifyAttached();
+        // Clicking the editor here would mask a stale foreground window.
+        check(ide.equals(u.GetForegroundWindow()),"restored client stole foreground during docking");
+        RECT r=bounds(app);
+        click(app,r.left+200,r.top+210,45);
+        Thread.sleep(450);
+        check(app.equals(focus()),"editor reclaimed focus after first click");
+        typeIntoTest(app,0x102,fromDock?'侧':'桌',1);
+        await(()->received()==(fromDock?'侧':'桌'),"first character lost after restore");
+        edt(()->check(editor.getText().isEmpty(),"first character leaked to IDE"));
+        click(ide,r.left+200,r.top-20,45);
+        System.out.println("PASS first click and character after minimized reconnect from "
+            +(fromDock?"dock":"desktop"));
+    }
     public static void main(String[] args) throws Exception {
         robot=new Robot();
         POINT original=new POINT();
@@ -118,6 +145,8 @@ public final class FocusTest {
             verifyAttached();
             await(()->workers()==1,"missing or duplicate listeners");
             exercise();
+            reconnectMinimized(true);
+            reconnectMinimized(false);
         } finally {
             edt(()->{if(panel!=null)panel.dispose();if(frame!=null)frame.dispose();});
             u.SetCursorPos(original.x,original.y);

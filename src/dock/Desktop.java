@@ -27,7 +27,7 @@ final class Desktop {
     static final int STYLE=-16, EXSTYLE=-20, CHILD=0x40000000, VISIBLE=0x10000000,
         MIN=0x20000000, MAX=0x01000000, FRAME=0x00cf0000, POPUP=0x80000000;
     static final int KEEP_Z=4|16|512, FRAME_CHANGED=32;
-    private static final int SW_SHOWMAXIMIZED=3, SW_SHOWMINNOACTIVE=7;
+    private static final int SW_SHOWMAXIMIZED=3, SW_SHOWNOACTIVATE=4, SW_SHOWMINNOACTIVE=7;
     private static final int MONITOR_DEFAULTTONEAREST=2;
     enum Exit { RESTORE, OPEN, MAXIMIZE, MINIMIZE }
     static int pid(HWND h) {
@@ -101,7 +101,10 @@ final class Desktop {
         width=height=0;
         if((u.GetWindowLong(h,STYLE)&(MIN|MAX|VISIBLE))!=VISIBLE) {
             changed=true;
-            u.ShowWindow(h,1);
+            // Activating the restored desktop window can leave it registered as
+            // the foreground window after SetParent. The first click then
+            // reactivates AWT instead of focusing the chat.
+            u.ShowWindow(h,SW_SHOWNOACTIVATE);
             if((u.GetWindowLong(h,STYLE)&MAX)!=0) u.ShowWindow(h,9);
         }
     }
@@ -115,6 +118,12 @@ final class Desktop {
         u.SetParent(h,host);
         check(embedded(),"Windows 未允许嵌入");
         resize(true);
+        // Some clients activate themselves while restoring. Normalize only our
+        // own embedded foreground HWND; never steal activation from another app.
+        if(h.equals(u.GetForegroundWindow())) {
+            HWND frame=u.GetAncestor(host,2);
+            if(frame!=null) u.SetForegroundWindow(frame);
+        }
     }
     int width,height;
     void resize(boolean frame) {
