@@ -6,10 +6,14 @@
 
 适用环境为 Windows x64、PyCharm Professional 2024.1.4（PY-241.18034.82）和已安装的豆包桌面端。
 
-1. 使用本地构建的 `dist/DoubaoDock-1.3.2.zip`，或从 [Releases](https://github.com/small-big-happy/DoubaoDock/releases) 获取已发布版本。无需解压。
+1. 使用本地构建的 `dist/DoubaoDock-1.3.3.zip`，或从 [Releases](https://github.com/small-big-happy/DoubaoDock/releases) 获取已发布版本。无需解压。
 2. 在 Settings → Plugins → 齿轮 → Install Plugin from Disk 选择 ZIP，然后正常重启 PyCharm。
 3. 打开项目，在编辑器按 **Alt+D**，或选择 View → Tool Windows → 豆包。插件会尝试查找或启动桌面客户端。使用自定义安装位置时先手动打开豆包。
 4. 按住豆包客户端顶部的空白处拖动，窗口脱离后继续拖到桌面目标位置，松手放下。点击侧栏中的“连接豆包”可重新嵌入。
+
+## 1.3.3
+
+拖出侧栏时，豆包会恢复连接前的桌面窗口大小。在桌面调整大小后重新连接，下次拖出就会沿用新尺寸。连接前若为最大化或最小化，则使用 Windows 保存的还原尺寸。拖到较小屏幕时，窗口大小以该屏幕的可用工作区为限。
 
 ## 1.3.2
 

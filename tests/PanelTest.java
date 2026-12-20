@@ -63,7 +63,20 @@ public final class PanelTest {
             });
             verifyAttached();
             if(mock && java.util.Arrays.asList(args).contains("drag")){
-                DragTest.exercise(initial.h,canvas);
+                DragTest.checkGeometry();
+                edt(()->frame.setSize(395,710));
+                verifyAttached();
+                DragTest.exercise(initial,canvas);
+                // A user resize between connections must replace the old dimensions,
+                // even when the next connection starts from a maximized window.
+                check(u.SetWindowPos(h,null,150,160,1010,565,KEEP_Z),"fixture resize");
+                u.ShowWindow(h,3);
+                Thread.sleep(400);
+                Desktop maximized=new Desktop(h);
+                check((maximized.style&MAX)!=0,"fixture not maximized");
+                edt(()->{frame.toFront();clickConnect();});
+                verifyAttached();
+                DragTest.exercise(maximized,canvas);
                 u.SetWindowPlacement(h,initial.placement);
                 Thread.sleep(450);
                 edt(PanelTest::clickConnect);
