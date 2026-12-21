@@ -5,7 +5,7 @@ import com.sun.jna.platform.win32.WinUser.GUITHREADINFO;
 import com.sun.jna.platform.win32.WinUser.MONITORINFO;
 import static dock.Desktop.*;
 
-// Native child windows receive their mouse input outside Swing. Track the window being
+// Native windows receive their mouse input outside Swing. Track the window being
 // moved, not text-selection gestures or changes to the position of the IDE.
 final class DragOut {
     private static final int WM_CANCELMODE=0x1f, WM_SYSCOMMAND=0x112, SC_MOVE=0xf010, HTCAPTION=2;
@@ -15,6 +15,7 @@ final class DragOut {
     private int startX,startY,gripX,gripY;
     private final POINT point=new POINT();
 
+    boolean tracking(){return tracking;}
     void reset(){tracking=false;}
 
     private static RECT workArea(POINT cursor) {
@@ -50,13 +51,14 @@ final class DragOut {
     boolean poll(Desktop session) {
         boolean held=u.GetAsyncKeyState(button)<0;
         if(!held && !tracking) return false;
-        if(!session.embedded() || !u.GetCursorPos(point)) {reset();return false;}
+        if(!session.docked() || !u.GetCursorPos(point)) {reset();return false;}
         RECT host=bounds(session.host), child=bounds(session.h);
         int dx=child.left-host.left, dy=child.top-host.top;
         int dpi=Math.max(96,api.GetDpiForWindow(session.h));
         int threshold=6*dpi/96;
         boolean shifted=Math.max(Math.abs(dx),Math.abs(dy))>=threshold;
         if(!tracking){
+            if(!session.h.equals(u.GetForegroundWindow())) return false;
             gripX=point.x-child.left;
             gripY=point.y-child.top;
             if(gripX<0 || gripX>=child.right-child.left || gripY<0 || gripY>48*dpi/96) return false;
@@ -75,7 +77,6 @@ final class DragOut {
         }
         if(!held) reset();
         if(!moving && !shifted){
-            if(!held && (dx!=0 || dy!=0)) session.resize(true);
             return false;
         }
         if(api.IsHungAppWindow(session.h)) return false;
@@ -84,10 +85,9 @@ final class DragOut {
         RECT normal=(session.style&(MIN|MAX))==0 ? session.before : session.placement.rcNormalPosition;
         RECT target=dragBounds(normal,workArea(point),point,host.right-host.left,gripX,gripY);
         if(held){
-            // End the child move loop and its cursor clipping before reparenting.
+            // Stop the native move before restoring the saved size.
             u.SendMessageTimeout(session.h,WM_CANCELMODE,new WPARAM(0),new LPARAM(0),2,100,new DWORDByReference());
         }
-        session.detachFrame();
         check(u.SetWindowPos(session.h,null,target.left,target.top,target.right-target.left,target.bottom-target.top,
             FRAME_CHANGED|SWP_SHOWWINDOW),"脱离窗口失败");
         session.changed=false;

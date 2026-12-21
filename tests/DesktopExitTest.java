@@ -41,10 +41,21 @@ public final class DesktopExitTest {
         check(condition.getAsBoolean(),reason+" style="+Integer.toHexString(u.GetWindowLong(h,STYLE))
             +" parent="+u.GetParent(h)+" bounds="+bounds(h));
     }
+    private static HWND host(){
+        for(var c:panel.getComponents()) if(c instanceof java.awt.Canvas)
+            return new HWND(Native.getComponentPointer(c));
+        throw new AssertionError("no canvas");
+    }
     private static void attached() throws Exception {
-        await(()->u.GetParent(h)!=null && (u.GetWindowLong(h,STYLE)&CHILD)!=0,"not embedded");
+        for(int i=0;i<80;i++){
+            boolean[] ready={false};
+            edt(()->ready[0]=panel.following());
+            if(ready[0]) break;
+            Thread.sleep(90);
+        }
+        edt(()->check(panel.following(),"not docked"));
         Thread.sleep(600);
-        check(bounds(u.GetParent(h)).toString().equals(bounds(h).toString()),"not fitted");
+        check(u.GetParent(h)==null && bounds(host()).toString().equals(bounds(h).toString()),"not fitted");
     }
     private static void desktop(int state) throws Exception {
         await(()->u.GetParent(h)==null && (u.GetWindowLong(h,STYLE)&(CHILD|VISIBLE|MAX|MIN))==(VISIBLE|state),
@@ -119,14 +130,14 @@ public final class DesktopExitTest {
         try {
             edt(()->{
                 frame=new JFrame("DoubaoDock 1.3 — window tests");
-                panel=live?new DockPanel():new DockPanel(()->WindowFixture.handle);
+                panel=live?new DockPanel():new DockPanel(()->WindowFixture.handle,WindowFixture::launch);
                 frame.add(panel);
                 frame.setSize(810,740);frame.setLocationRelativeTo(null);
                 frame.setVisible(true);frame.toFront();
                 if(live && Arrays.asList(args).contains("trace")){trace=new javax.swing.Timer(100,e->logState());trace.start();}
             });
             attached();
-            RECT work=monitor(u.GetParent(h)).rcWork;
+            RECT work=monitor(host()).rcWork;
             if(mouse) clickMaxButton(); else u.ShowWindow(h,3);
             desktop(MAX);
             expectWorkArea(work);

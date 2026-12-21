@@ -31,18 +31,21 @@ public final class FocusTest {
         throw new AssertionError(reason+" foreground="+u.GetForegroundWindow()+" focus="+focus());
     }
     private static void click(HWND target,int x,int y,int hold) throws Exception {
-        check(ide.equals(u.GetForegroundWindow()),"test is not active");
+        check(ide.equals(u.GetForegroundWindow()) || app.equals(u.GetForegroundWindow()),"test is not active");
         DragTest.move(x,y);
-        check(target.equals(DragTest.mouse.WindowFromPoint(((long)y<<32)|(x&0xffffffffL))),"test area obscured");
+        HWND hit=DragTest.mouse.WindowFromPoint(((long)y<<32)|(x&0xffffffffL));
+        check(target.equals(hit),"test area obscured "+type(target)+" by "+type(hit));
         check(u.GetAsyncKeyState(1)>=0 && u.GetSystemMetrics(23)==0,"mouse busy or remapped");
         robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
         try { Thread.sleep(hold); }
         finally { robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK); }
         await(()->target.equals(focus()),"expected focus on "+type(target));
+        check(u.GetAncestor(target,2).equals(u.GetForegroundWindow()),"missing native activation");
+        Thread.sleep(85);
     }
     private static void typeIntoTest(HWND expected, int msg, int key, long flags) {
         HWND target=focus();
-        check(expected.equals(target) && ide.equals(u.GetForegroundWindow()),"wrong focus");
+        check(expected.equals(target) && expected.equals(u.GetForegroundWindow()),"wrong focus");
         check((app.equals(target) && app.equals(WindowFixture.handle) && pid(target)==WindowFixture.child.pid())
             || (ide.equals(target) && pid(target)==ProcessHandle.current().pid()),"fixture only");
         u.PostMessage(target,msg,new WPARAM(key),new LPARAM(flags));
@@ -100,6 +103,7 @@ public final class FocusTest {
         u.ShowWindow(app,7);
         await(()->u.GetParent(app)==null && (u.GetWindowLong(app,STYLE)&MIN)!=0
             && workers()==0,"not detached and minimized");
+        for(int i=0;i<50 && following();i++) Thread.sleep(50);
         edt(frame::toFront);
         await(()->ide.equals(u.GetForegroundWindow()),"IDE not active before connection");
         edt(PanelTest::clickConnect);
@@ -126,7 +130,7 @@ public final class FocusTest {
             initial=new Desktop(app);
             edt(()->{
                 frame=new JFrame("DoubaoDock focus test");
-                panel=new DockPanel(()->WindowFixture.handle);
+                panel=new DockPanel(()->WindowFixture.handle,WindowFixture::launch);
                 for(Component c:panel.getComponents()) if(c instanceof Canvas a) canvas=a;
                 editor.setPreferredSize(new Dimension(460,55));
                 frame.add(editor,BorderLayout.NORTH);
@@ -143,7 +147,7 @@ public final class FocusTest {
             await(()->workers()==0,"listener survived detach");
             edt(()->{frame.toFront();clickConnect();});
             verifyAttached();
-            await(()->workers()==1,"missing or duplicate listeners");
+            await(()->workers()==0,"native mode should not attach input threads");
             exercise();
             reconnectMinimized(true);
             reconnectMinimized(false);

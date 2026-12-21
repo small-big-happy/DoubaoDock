@@ -14,7 +14,6 @@ final class DockPanel extends JPanel {
     // All state other than the window search is confined to the Swing event thread.
     private static DockPanel owner;
     private Desktop session, parked;
-    private DockFocus focus;
     private ChatPopup popup;
     private boolean preparing;
     private long readyAfter, staleSince;
@@ -31,7 +30,9 @@ final class DockPanel extends JPanel {
     private final Timer dragTimer=new Timer(32,e->checkDrag());
     private boolean recovering;
     private long retryAfter;
+    interface Launcher { void launch() throws java.io.IOException; }
     private final java.util.function.Supplier<HWND> finder;
+    private final Launcher launcher;
     private Window hostWindow;
     private final WindowStateListener hostListener=e->{
         if((e.getNewState()&Frame.ICONIFIED)!=0 && (e.getOldState()&Frame.ICONIFIED)==0)
@@ -48,17 +49,18 @@ final class DockPanel extends JPanel {
             super.addNotify();
             if(!disposed) watchHost(SwingUtilities.getWindowAncestor(this));
         }
-        // A foreign HWND must be detached before Windows destroys its parent.
+        // Stop tracking before the native canvas goes away.
         @Override public void removeNotify(){
             park();
             watchHost(null);
             super.removeNotify();
         }
     };
-    DockPanel() { this(Desktop::find); }
-    DockPanel(java.util.function.Supplier<HWND> finder) {
+    DockPanel() { this(Desktop::find,Desktop::launch); }
+    DockPanel(java.util.function.Supplier<HWND> finder, Launcher launcher) {
         super(new BorderLayout());
         this.finder=finder;
+        this.launcher=launcher;
         connectButton.setEnabled(false);
         header.setBorder(new EmptyBorder(5,8,5,8));
         header.add(status,BorderLayout.CENTER);
@@ -87,6 +89,7 @@ final class DockPanel extends JPanel {
         });
     }
     boolean connected(){return session!=null || popup!=null;}
+    boolean following(){return session!=null && !preparing && session.docked();}
     boolean inPopupMode(){return popup!=null;}
     private boolean iconified(){
         return hostWindow instanceof Frame f && (f.getExtendedState()&Frame.ICONIFIED)!=0;
@@ -106,16 +109,20 @@ final class DockPanel extends JPanel {
         release(exit);
         if(!connected()) message(exit==Exit.MAXIMIZE?"豆包已在桌面最大化":"豆包已收起，可单独打开");
     }
-    // Check these transitions before either resizing the child or interpreting
-    // a title-bar gesture as a drag. A maximized child is still clipped by AWT.
+    // A tray close clears WS_VISIBLE without necessarily setting WS_MINIMIZE.
     private boolean desktopRequested(){
         if(iconified()){
             leaveForDesktop(Exit.MINIMIZE);
             return true;
         }
-        if(preparing || session==null) return false;
+        if(session==null) return false;
         int flags=Desktop.u.GetWindowLong(session.h,Desktop.STYLE);
-        if((flags&(Desktop.MAX|Desktop.MIN))==0 || !session.embedded()) return false;
+        if(!session.docked()) return false;
+        if((flags&Desktop.VISIBLE)==0) {
+            leaveForDesktop(Exit.RESTORE);
+            return true;
+        }
+        if(preparing || (flags&(Desktop.MAX|Desktop.MIN))==0) return false;
         leaveForDesktop((flags&Desktop.MIN)!=0?Exit.MINIMIZE:Exit.MAXIMIZE);
         return true;
     }
@@ -124,15 +131,11 @@ final class DockPanel extends JPanel {
         busy=true;
         try {
             if(desktopRequested() || !canvas.isShowing()) return;
-            if(focus!=null && focus.failed()){
-                openDesktop("键盘焦点同步失败，已切换到独立窗口");
-                return;
-            }
             if(drag.poll(session)){
                 paused=true;
                 release(Exit.RESTORE);
                 message("已拖到桌面");
-            }
+            } else if(!drag.tracking()) session.follow();
         } catch(RuntimeException | LinkageError failure) {
             paused=true;
             release(Exit.RESTORE);
@@ -154,6 +157,9 @@ final class DockPanel extends JPanel {
         recovering=false;
         retryAfter=0;
         timer.setDelay(400);
+        // A tick may already be pending with the idle (1800 ms) delay. Restarting
+        // makes the button react immediately instead of waiting for that tick.
+        timer.restart();
         tick();
     }
     private void message(String text) {
@@ -169,21 +175,25 @@ final class DockPanel extends JPanel {
             return;
         }
         Desktop previous=session;
+        // Decide from the live window, not from the style saved when the session
+        // was created. A session that started while the client was minimized keeps
+        // MIN in its original style even after the dock has restored it.
+        boolean visible=previous!=null && previous.alive()
+            && (Desktop.u.GetWindowLong(previous.h,Desktop.STYLE)
+                &(Desktop.VISIBLE|Desktop.MIN))==Desktop.VISIBLE;
         release(Exit.RESTORE);
-        if(previous!=null && session==null && !disposed && !paused && previous.alive()
-                && (previous.style&(Desktop.VISIBLE|Desktop.MIN))==Desktop.VISIBLE) {
-            // A removed Canvas cannot keep a live child. Minimize the restored desktop
-            // window until the next connection or disposal of this project.
+        if(visible && session==null && !disposed && !paused && previous.alive()) {
+            // Park the desktop window while the tool window is hidden.
             Desktop.u.ShowWindow(previous.h,7);
             parked=previous;
         }
     }
     private boolean stillParked() {
         return parked!=null && parked.alive() && Desktop.u.GetParent(parked.h)==null
+            && Desktop.u.IsWindowVisible(parked.h)
             && (Desktop.u.GetWindowLong(parked.h,Desktop.STYLE)&Desktop.MIN)!=0;
     }
     private void release(Exit exit) {
-        if(focus!=null){focus.close();focus=null;}
         dragTimer.stop();
         drag.reset();
         search=null;
@@ -218,7 +228,7 @@ final class DockPanel extends JPanel {
         waitingForPopup=unhealthy.process;
         owner=this;
         timer.setDelay(800);
-        message("主窗口未刷新，请右键豆包悬浮球打开对话浮窗");
+        message("画面未刷新，请从任务栏关闭豆包窗口后再连接，或打开对话浮窗");
         findPopup();
     }
     private void findPopup() {
@@ -227,6 +237,7 @@ final class DockPanel extends JPanel {
             if(ProcessHandle.of(waitingForPopup).isEmpty()) {
                 release(Exit.RESTORE);
                 recovering=true;
+                timer.setDelay(400);
             }
             return;
         }
@@ -237,7 +248,7 @@ final class DockPanel extends JPanel {
         popup.follow();
     }
     private void updateSession() {
-        if(!session.alive() || (!preparing && (!session.embedded()
+        if(!session.alive() || (!preparing && (!session.docked()
             || (Desktop.u.GetWindowLong(session.h,Desktop.STYLE)&Desktop.VISIBLE)==0))) {
             boolean lost=!session.alive();
             release(Exit.RESTORE);
@@ -260,7 +271,6 @@ final class DockPanel extends JPanel {
         if(!Desktop.u.IsWindowVisible(session.host)) {staleSince=0;return;}
         long now=System.nanoTime();
         if(preparing && now<readyAfter) return;
-        if(!preparing) session.resize(false);
         if(Surface.stale(session.h)) {
             if(staleSince==0) staleSince=now;
             if(now-staleSince>=SURFACE_GRACE_NS) startFallback();
@@ -268,8 +278,7 @@ final class DockPanel extends JPanel {
         }
         staleSince=0;
         if(preparing){
-            session.attach(canvas);
-            focus=new DockFocus(session.h,session.host);
+            session.follow();
             preparing=false;
             dragTimer.start();
             recovering=false;
@@ -302,11 +311,15 @@ final class DockPanel extends JPanel {
                 boolean start=!waiting && !recovering;
                 search=CompletableFuture.supplyAsync(()->{
                     HWND h=finder.get();
-                    if(h==null && start) {
-                        try { Desktop.launch(); }
+                    // A hidden HWND may survive a taskbar close. Only the app's
+                    // own launcher can resume both the browser and its renderer.
+                    // Re-enumerate after launch, as the app may replace the HWND.
+                    if(h!=null && Desktop.u.IsWindowVisible(h)) return h;
+                    if(start) {
+                        try { launcher.launch(); }
                         catch(java.io.IOException ex) { throw new CompletionException(ex); }
                     }
-                    return h;
+                    return null;
                 });
             } else if(search.isDone()) {
                 HWND h=search.join();
@@ -315,6 +328,11 @@ final class DockPanel extends JPanel {
                     if(!waiting) until=System.nanoTime()+(recovering?8_000_000_000L:20_000_000_000L);
                     waiting=true;
                     if(System.nanoTime()>until) throw new IllegalStateException("请打开豆包聊天窗口后重试");
+                    return;
+                }
+                if(!Desktop.u.IsWindowVisible(h)) {
+                    paused=true;
+                    message("豆包已收起，可重新连接");
                     return;
                 }
                 session=new Desktop(h);

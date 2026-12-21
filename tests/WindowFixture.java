@@ -19,10 +19,42 @@ public final class WindowFixture {
         HWND SetCapture(HWND window);
         boolean ReleaseCapture();
     }
-    static final int LAST_CHAR=0x8001;
+    static final int LAST_CHAR=0x8001, WAKE=0x8002;
+    private static HWND main,view,layer;
+    private static boolean hidden;
+    static volatile int launches;
+
+    static void launch() {
+        HWND h=handle;
+        check(h!=null && child!=null && pid(h)==child.pid(),"expected mock client");
+        launches++;
+        u.PostMessage(h,WAKE,new WPARAM(0),new LPARAM(0));
+    }
+    private static void layout() {
+        RECT r=new RECT();
+        if(view==null || layer==null || !u.GetClientRect(main,r) || r.right<1 || r.bottom<1) return;
+        u.SetWindowPos(view,null,0,0,r.right,r.bottom,KEEP_Z);
+        // A hidden browser can still resize its input HWND. Its D3D layer
+        // resumes only on a real application wake, never on ShowWindow.
+        if(!hidden) u.SetWindowPos(layer,null,0,0,r.right,r.bottom,KEEP_Z);
+    }
     static Capture mouse;
     static int lastChar;
     static final WindowProc callback=(h,msg,w,l)->{
+        if(h.equals(main)) {
+            if(msg==0x10) { // WM_CLOSE from the taskbar
+                hidden=true;
+                u.ShowWindow(h,0);
+                return new LRESULT(0);
+            }
+            if(msg==WAKE) {
+                hidden=false;
+                u.ShowWindow(h,9);
+                layout();
+                return new LRESULT(0);
+            }
+            if(msg==5) layout(); // WM_SIZE
+        }
         if(mouse!=null) {
             // Reproduce Chromium's mouse capture without implicit SetFocus.
             if(msg==0x201){mouse.SetCapture(h);return new LRESULT(0);}
@@ -49,6 +81,17 @@ public final class WindowFixture {
         HWND h=u.CreateWindowEx(0,wc.lpszClassName,"Dock fixture",FRAME|VISIBLE,
                 120,130,780,680,null,null,wc.hInstance,null);
         check(h!=null,"fixture create");
+        main=h;
+        if(args.length>0 && args[0].equals("tray")){
+            wc.lpszClassName="Chrome_RenderWidgetHostHWND";
+            u.RegisterClassEx(wc);
+            view=u.CreateWindowEx(0,wc.lpszClassName,"",CHILD|VISIBLE,0,0,640,420,h,null,wc.hInstance,null);
+            wc.lpszClassName="Intermediate D3D Window";
+            u.RegisterClassEx(wc);
+            layer=u.CreateWindowEx(0,wc.lpszClassName,"",CHILD|VISIBLE|0x08000000,0,0,640,420,h,null,wc.hInstance,null);
+            check(view!=null && layer!=null,"mock compositor");
+            layout();
+        }
         if(args.length>0 && args[0].equals("focus")){
             mouse=Native.load("user32",Capture.class);
             u.CreateWindowEx(0,"EDIT","",CHILD|VISIBLE|0x800000,25,75,340,38,h,null,wc.hInstance,null);
@@ -70,6 +113,7 @@ public final class WindowFixture {
     }
     static HWND start() throws Exception {return start("normal");}
     static HWND start(String mode) throws Exception {
+        launches=0;
         child=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java.exe").toString(),
             "-Djna.boot.library.path="+System.getProperty("jna.boot.library.path"),
             "-cp",System.getProperty("java.class.path"),WindowFixture.class.getName(),mode)

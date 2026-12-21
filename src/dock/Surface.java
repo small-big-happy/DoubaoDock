@@ -13,20 +13,27 @@ final class Surface {
     static boolean stale(HWND h) {
         HWND input=input(h);
         HWND surface=u.FindWindowEx(h,null,"Intermediate D3D Window",null);
-        // Chromium can hide its accessibility/input HWND and dispatch mouse events
-        // through the top-level widget while the D3D surface is still healthy.
-        if(input==null || (u.IsWindowVisible(input) && u.IsWindowEnabled(input))) return false;
-        if(surface==null || !u.IsWindowVisible(surface)) return true;
-        // A surface can grow in 512-pixel increments and stay at its peak size
-        // after restore. A desktop browser with a live surface can also hide its
-        // input HWND until reparented. Assess the size only in the visible dock.
-        if((u.GetWindowLong(h,STYLE)&CHILD)==0 || !u.IsWindowVisible(h)) return false;
-        RECT client=new RECT(), layer=new RECT();
-        if(!u.GetClientRect(h,client) || !u.GetClientRect(surface,layer)) return false;
-        return oversized(client.right,client.bottom,layer.right,layer.bottom);
+        if(input==null) return false;
+        boolean interactive=u.IsWindowVisible(input) && u.IsWindowEnabled(input);
+        if(surface==null || !u.IsWindowVisible(surface)) return !interactive;
+        // A native top-level window can respond normally even though Chromium
+        // has stopped updating its D3D layer. Check both window styles. A
+        // minimized window has no usable live bounds until it is restored.
+        if((u.GetWindowLong(h,STYLE)&(VISIBLE|MIN))!=VISIBLE) return false;
+        RECT view=new RECT(),layer=new RECT();
+        if(!u.GetWindowRect(input,view) || !u.GetWindowRect(surface,layer)) return false;
+        int w=view.right-view.left, height=view.bottom-view.top;
+        int sw=layer.right-layer.left, sh=layer.bottom-layer.top;
+        if(interactive) return undersized(w,height,sw,sh);
+        // Buffers can temporarily grow in 512-pixel steps. A large layer
+        // alone is not evidence of a stall if the input window is live.
+        return oversized(w,height,sw,sh);
     }
     static boolean oversized(int w,int h,int sw,int sh) {
         return w>0 && h>0 && (sw>w+Math.max(512,w/5) || sh>h+Math.max(512,h/5));
+    }
+    static boolean undersized(int w,int h,int sw,int sh) {
+        return w>0 && h>0 && (sw<w-64 || sh<h-64);
     }
     static boolean frameIconified(HWND host) {
         HWND frame=u.GetAncestor(host,2);

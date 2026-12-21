@@ -19,8 +19,6 @@ final class Desktop {
         Pointer GetWindowDpiAwarenessContext(HWND h);
         boolean AreDpiAwarenessContextsEqual(Pointer a, Pointer b);
         int GetDpiForWindow(HWND h);
-        HWND GetFocus();
-        boolean IsChild(HWND parent, HWND child);
         HWND WindowFromPoint(long point);
     }
     static final Extra api = Native.load("user32", Extra.class);
@@ -56,7 +54,7 @@ final class Desktop {
         return list.stream().max(Comparator.comparingInt(h->{
             char[] title=new char[16];
             u.GetWindowText(h,title,title.length);
-            return (u.IsWindowVisible(h)?2:0)+(Native.toString(title).equals("豆包")?4:0);
+            return (u.IsWindowVisible(h)?8:0)+(Native.toString(title).equals("豆包")?4:0);
         })).orElse(null);
     }
     static void launch() throws java.io.IOException {
@@ -92,56 +90,57 @@ final class Desktop {
         check(u.GetWindowPlacement(h,placement).booleanValue(),"无法保存窗口位置");
     }
     boolean alive() {return u.IsWindow(h) && pid(h)==process && type(h).equals("Chrome_WidgetWin_1");}
-    boolean embedded() {return host!=null && alive() && host.equals(u.GetParent(h));}
+    // Chromium needs its own top-level activation for TSF and its compositor.
+    // The canvas is a geometry reference only. Never join input queues.
+    private RECT lastBox;
+    private HWND lastForeground;
+    boolean docked() {
+        return changed && host!=null && u.IsWindow(host) && alive() && u.GetParent(h)==null;
+    }
     void prepare(Canvas canvas) {
         host=new HWND(Native.getComponentPointer(canvas));
         check(api.AreDpiAwarenessContextsEqual(api.GetWindowDpiAwarenessContext(h),
                 api.GetWindowDpiAwarenessContext(host)),"窗口 DPI 模式不兼容");
         check(alive() && u.GetParent(h)==null,"豆包窗口已变化");
-        width=height=0;
-        if((u.GetWindowLong(h,STYLE)&(MIN|MAX|VISIBLE))!=VISIBLE) {
-            changed=true;
-            // Activating the restored desktop window can leave it registered as
-            // the foreground window after SetParent. The first click then
-            // reactivates AWT instead of focusing the chat.
+        lastBox=null;
+        lastForeground=null;
+        int flags=u.GetWindowLong(h,STYLE);
+        check((flags&VISIBLE)!=0,"豆包已隐藏，请重新连接");
+        changed=true;
+        if((flags&(MIN|MAX))!=0) {
             u.ShowWindow(h,SW_SHOWNOACTIVATE);
             if((u.GetWindowLong(h,STYLE)&MAX)!=0) u.ShowWindow(h,9);
         }
     }
-    void attach(Canvas canvas) {
-        if(host==null) prepare(canvas);
-        check(alive() && u.GetParent(h)==null && !api.IsHungAppWindow(h),"豆包窗口不可用");
-        changed=true;
-        int child=(style&~(MIN|MAX|POPUP|FRAME))|CHILD|VISIBLE;
-        u.SetWindowLong(h,STYLE,child);
-        check((u.GetWindowLong(h,STYLE)&CHILD)!=0,"窗口样式修改失败，请检查权限");
-        u.SetParent(h,host);
-        check(embedded(),"Windows 未允许嵌入");
-        resize(true);
-        // Some clients activate themselves while restoring. Normalize only our
-        // own embedded foreground HWND; never steal activation from another app.
-        if(h.equals(u.GetForegroundWindow())) {
-            HWND frame=u.GetAncestor(host,2);
-            if(frame!=null) u.SetForegroundWindow(frame);
+    void follow() {
+        if(!docked() || !u.IsWindowVisible(host) || api.IsHungAppWindow(h)) return;
+        if((u.GetWindowLong(h,STYLE)&(VISIBLE|MIN|MAX))!=VISIBLE) return;
+        HWND frame=u.GetAncestor(host,2), active=u.GetForegroundWindow();
+        if(frame==null || Surface.frameIconified(host)) return;
+        boolean raise=frame.equals(active) && !frame.equals(lastForeground);
+        lastForeground=active;
+        RECT box=bounds(host);
+        int w=box.right-box.left, height=box.bottom-box.top;
+        if(w<1 || height<1) return;
+        boolean moved=lastBox==null || lastBox.left!=box.left || lastBox.top!=box.top
+            || lastBox.right!=box.right || lastBox.bottom!=box.bottom;
+        if(!raise && frame.equals(active)){
+            long center=((long)((box.top+box.bottom)/2)<<32)|(((box.left+box.right)/2)&0xffffffffL);
+            HWND hit=api.WindowFromPoint(center);
+            raise=host.equals(hit) || frame.equals(hit);
         }
-    }
-    int width,height;
-    void resize(boolean frame) {
-        RECT r=new RECT();
-        if(!u.GetClientRect(host,r) || r.right<1 || r.bottom<1) return;
-        if(!frame && width==r.right && height==r.bottom) {
-            RECT actual=new RECT();
-            if(!u.GetWindowRect(h,actual) || (actual.right-actual.left==width && actual.bottom-actual.top==height)) return;
+        if(!moved && !raise) return;
+        // Raise once when the editor becomes active, never set global TOPMOST.
+        int flags=0x10|0x200; // NOACTIVATE | NOOWNERZORDER
+        if(!raise) flags|=4;
+        if(!moved) flags|=3;
+        check(u.SetWindowPos(h,raise?frame:null,box.left,box.top,w,height,flags),"侧栏定位失败");
+        // First put the client immediately behind the active IDE, then move
+        // just the IDE behind the client. Neither window becomes topmost.
+        if(raise && frame.equals(u.GetForegroundWindow())){
+            u.SetWindowPos(frame,h,0,0,0,0,0x213);
         }
-        check(u.SetWindowPos(h,null,0,0,r.right,r.bottom,KEEP_Z|(frame?FRAME_CHANGED:0x4000)),"调整窗口失败");
-        width=r.right;
-        height=r.bottom;
-    }
-    void detachFrame() {
-        if(embedded()) u.SetParent(h,null);
-        check(u.GetParent(h)==null || u.GetDesktopWindow().equals(u.GetParent(h)),"解除嵌入失败");
-        u.SetWindowLong(h,STYLE,style&~(MIN|MAX));
-        u.SetWindowLong(h,EXSTYLE,ex);
+        lastBox=box;
     }
     private WINDOWPLACEMENT desktopPlacement(Exit exit) {
         if(exit!=Exit.MAXIMIZE && exit!=Exit.MINIMIZE) return placement;
@@ -178,12 +177,36 @@ final class Desktop {
         r.bottom=r.top+h;
         return r;
     }
+    // A taskbar close is a Chromium hide, not a Windows minimize. Calling
+    // SetWindowPlacement(SW_SHOWMINNOACTIVE) here re-shows the native HWND
+    // while Chromium still considers its compositor hidden.
+    private void restoreHiddenBounds() {
+        if(!changed || (u.GetWindowLong(h,STYLE)&(MIN|MAX))!=0) return;
+        RECT r=before;
+        int dx=0,dy=0;
+        if((style&(MIN|MAX))!=0) {
+            r=placement.rcNormalPosition;
+            // WINDOWPLACEMENT uses workspace coordinates for main windows.
+            MONITORINFO info=new MONITORINFO();
+            info.cbSize=info.size();
+            if(originalMonitor==null || !u.GetMonitorInfo(originalMonitor,info).booleanValue()) return;
+            dx=info.rcWork.left-info.rcMonitor.left;
+            dy=info.rcWork.top-info.rcMonitor.top;
+        }
+        // Do not show, activate or change the z-order of a tray window.
+        if(r.right>r.left && r.bottom>r.top && !api.IsHungAppWindow(h))
+            u.SetWindowPos(h,null,r.left+dx,r.top+dy,r.right-r.left,r.bottom-r.top,KEEP_Z);
+    }
     void restore() { release(Exit.RESTORE); }
     void release(Exit exit) {
         if(!alive() || (!changed && exit!=Exit.MINIMIZE)) return;
+        if(u.GetParent(h)!=null) return;
+        if(!u.IsWindowVisible(h)) {
+            restoreHiddenBounds();
+            changed=false;
+            return;
+        }
         WINDOWPLACEMENT next=desktopPlacement(exit);
-        detachFrame();
-        u.SetWindowPos(h,null,0,0,0,0,KEEP_Z|3|FRAME_CHANGED);
         check(u.SetWindowPlacement(h,next).booleanValue(),"恢复窗口位置失败");
         if(exit==Exit.RESTORE && (style&VISIBLE)==0) u.ShowWindow(h,0);
         if(exit==Exit.OPEN && (style&(MIN|VISIBLE))!=VISIBLE) u.ShowWindow(h,9);

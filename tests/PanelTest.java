@@ -22,12 +22,18 @@ public final class PanelTest {
         check(connect.isShowing() && connect.isEnabled(),"missing reconnect button");
         connect.doClick(0);
     }
+    static boolean following() throws Exception {
+        boolean[] ready={false};
+        edt(()->ready[0]=panel.following());
+        return ready[0];
+    }
     static void verifyAttached() throws Exception {
-        for(int i=0;i<30 && u.GetParent(initial.h)==null;i++) Thread.sleep(200);
+        for(int i=0;i<40 && !following();i++) Thread.sleep(200);
         Thread.sleep(550);
         edt(()->{
             var host=new com.sun.jna.platform.win32.WinDef.HWND(com.sun.jna.Native.getComponentPointer(canvas));
-            check(host.equals(u.GetParent(initial.h)),"wrong parent");
+            check(panel.following() && u.GetParent(initial.h)==null,"expected native top-level client");
+            check((u.GetWindowLong(initial.h,STYLE)&CHILD)==0,"unexpected child style");
             check(!connectionButton().isVisible(),"extra button while docked");
             check(bounds(host).toString().equals(bounds(initial.h).toString()),"wrong size");
             System.out.println("PASS attached at "+bounds(host));
@@ -43,7 +49,8 @@ public final class PanelTest {
     }
     public static void main(String[] args) throws Exception {
         boolean mock=java.util.Arrays.asList(args).contains("mock");
-        var h=mock?WindowFixture.start():find();
+        boolean drag=java.util.Arrays.asList(args).contains("drag");
+        var h=mock?WindowFixture.start(drag?"normal":"tray"):find();
         check(h!=null,"Please start Doubao");
         Desktop saved=new Desktop(h);
         boolean normal=java.util.Arrays.asList(args).contains("normal");
@@ -54,7 +61,7 @@ public final class PanelTest {
         try {
             edt(()->{
                 frame=new JFrame("Doubao plugin test");
-                panel=mock?new DockPanel(()->WindowFixture.handle):new DockPanel();
+                panel=mock?new DockPanel(()->WindowFixture.handle,WindowFixture::launch):new DockPanel();
                 for(Component c:panel.getComponents()){
                     if(c instanceof Canvas a) canvas=a;
 
@@ -62,7 +69,7 @@ public final class PanelTest {
                 frame.add(panel);frame.setSize(760,650);frame.setLocationRelativeTo(null);frame.setVisible(true);
             });
             verifyAttached();
-            if(mock && java.util.Arrays.asList(args).contains("drag")){
+            if(mock && drag){
                 DragTest.checkGeometry();
                 edt(()->frame.setSize(395,710));
                 verifyAttached();
@@ -81,6 +88,41 @@ public final class PanelTest {
                 Thread.sleep(450);
                 edt(PanelTest::clickConnect);
                 verifyAttached();
+            }
+            if(mock){
+                for(int n=0;n<3;n++){
+                    check(pid(h)==WindowFixture.child.pid(),"wrong fixture");
+                    u.PostMessage(h,0x112,new com.sun.jna.platform.win32.WinDef.WPARAM(0xf060),
+                        new com.sun.jna.platform.win32.WinDef.LPARAM(0)); // SC_CLOSE
+                    for(int i=0;i<50 && following();i++) Thread.sleep(50);
+                    check(!u.IsWindowVisible(h) && (u.GetWindowLong(h,STYLE)&MIN)==0,
+                        "taskbar close was converted to a visible/minimized window");
+                    check(new Desktop(h).placement.rcNormalPosition.toString().equals(
+                        initial.placement.rcNormalPosition.toString()),"lost desktop bounds on hide");
+                    int width=620+n*50;
+                    edt(()->{
+                        check(!panel.connected(),"tray close ignored");
+                        frame.setSize(width,580);
+                        clickConnect();
+                    });
+                    verifyAttached();
+                    check(WindowFixture.launches==n+1,"expected one launcher request per tray close");
+                    if(!drag) {
+                        var layer=u.FindWindowEx(h,null,"Intermediate D3D Window",null);
+                        var view=Surface.input(h);
+                        check(layer!=null && view!=null && bounds(layer).toString().equals(bounds(view).toString()),
+                            "renderer stayed frozen after reconnect");
+                        check(!Surface.stale(h),"live compositor flagged");
+                        var box=bounds(layer);
+                        check(u.SetWindowPos(layer,null,0,0,box.right-box.left,box.bottom-box.top-125,
+                            KEEP_Z),"resize compositor");
+                        check(Surface.stale(h),"missed frozen top-level D3D layer");
+                        check(u.SetWindowPos(layer,null,0,0,box.right-box.left,box.bottom-box.top,
+                            KEEP_Z),"restore compositor");
+                    }
+                    check(u.IsWindowVisible(h) && (u.GetWindowLong(h,STYLE)&MIN)==0,"client not restored");
+                }
+                System.out.println("PASS repeated tray close and reconnect");
             }
             edt(()->frame.setSize(495,570));
             verifyAttached();
@@ -117,12 +159,14 @@ public final class PanelTest {
                 var root=WindowFixture.start("stale");
                 check(Surface.oversized(1214,1688,3840,2088),"missed stale drawing layer");
                 check(!Surface.oversized(1214,1688,1215,1689),"small border difference");
+                check(Surface.undersized(1248,1856,1009,1284),"missed undersized compositor layer");
+                check(!Surface.undersized(1010,1229,1009,1284),"healthy layer flagged");
                 check(Surface.stale(root),"hidden input not detected");
                 var popup=Surface.chatPopup(pid(root));
                 check(popup!=null && !Surface.stale(popup),"usable popup not found");
                 var start=bounds(popup);
                 edt(()->{
-                    panel=new DockPanel(()->WindowFixture.handle);
+                    panel=new DockPanel(()->WindowFixture.handle,WindowFixture::launch);
                     frame.add(panel);
                     frame.validate();
                     frame.toFront();

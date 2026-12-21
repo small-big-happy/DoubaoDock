@@ -49,7 +49,6 @@ final class DragTest {
         int x=r.left+Math.min(300,width*2/3),y=r.top+25;
         int grip=(int)Math.round((x-r.left)*(double)(normal.right-normal.left)/width);
         int expectedLeft=x-450-grip;
-        HWND parent=new HWND(Native.getComponentPointer(canvas));
         try {
             for(int offset:new int[]{170,0}){
                 move(x,y+offset);
@@ -58,16 +57,16 @@ final class DragTest {
                 robot.mousePress(key);
                 try {
                     Thread.sleep(130);
-                    check(parent.equals(u.GetParent(h)),"detached on click");
+                    check(PanelTest.following(),"detached on click");
                     for(int i=1;i<=5;i++) move(x-15*i,y+offset+4*i);
                     if(offset>0){
-                        check(parent.equals(u.GetParent(h)),"detached on content drag");
+                        check(PanelTest.following(),"detached on content drag");
                         System.out.println("PASS content drag");
                         continue;
                     }
                     Thread.sleep(240);
                     System.out.println("during drag "+bounds(h)+" parent="+u.GetParent(h));
-                    check(u.GetParent(h)==null,"still attached while moving");
+                    check(!PanelTest.following(),"still attached while moving");
                     RECT first=bounds(h);
                     checkSize(first,normal);
                     for(int i=6;i<=30;i++) move(x-15*i,y+4*i);
